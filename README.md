@@ -36,6 +36,7 @@ The checks here came from three sources: real pentest findings on AI-built SaaS 
 | 14 | **Observability & access logging** | Would you notice if a user scanned 50 different IDs in 2 minutes? If not, IDOR is invisible. |
 | 15 | **Bug chains** | Combinations of low-risk findings that stack into critical exploits. |
 | 16 | **AI/LLM security** | Prompt injection via user input, PII leaking to third-party LLM providers, unsafe AI output rendering, MCP server trust. |
+| 17 | **Mobile security** | Insecure token storage (AsyncStorage vs Keychain/Keystore), sensitive data in logs, debug flags in release builds, exported Android components, iOS ATS exceptions, React Native source maps. |
 
 ---
 
@@ -63,7 +64,7 @@ This keeps the context window clean for follow-up work while preserving the full
 
 **Option 1 — Clone directly:**
 ```bash
-git clone https://github.com/YOUR_USERNAME/solo-builder-security-audit \
+git clone https://github.com/ricardojpalves/solo-builder-security-audit \
   ~/.claude/skills/security-audit
 ```
 
@@ -71,13 +72,13 @@ git clone https://github.com/YOUR_USERNAME/solo-builder-security-audit \
 ```bash
 mkdir -p ~/.claude/skills/security-audit
 curl -o ~/.claude/skills/security-audit/SKILL.md \
-  https://raw.githubusercontent.com/YOUR_USERNAME/solo-builder-security-audit/main/SKILL.md
+  https://raw.githubusercontent.com/ricardojpalves/solo-builder-security-audit/main/SKILL.md
 ```
 
 ### Codex CLI
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/solo-builder-security-audit \
+git clone https://github.com/ricardojpalves/solo-builder-security-audit \
   ~/.agents/skills/security-audit
 ```
 

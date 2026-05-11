@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Use when you want a security and production-readiness report on a project — before launch, after adding auth/payments, or when something feels fragile. Covers IDOR, RLS, webhooks, secrets, rate limiting, race conditions, injection, CSRF, CSP headers, cookies, cryptography, log hygiene, supply chain, GraphQL, observability, and AI/LLM security (prompt injection, PII leakage to LLM providers).
+description: Use when you want a security and production-readiness report on a project — before launch, after adding auth/payments, or when something feels fragile. Covers IDOR, RLS, webhooks, secrets, rate limiting, race conditions, injection, CSRF, CSP headers, cookies, cryptography, log hygiene, supply chain, GraphQL, observability, AI/LLM security, and mobile security (React Native, iOS, Android).
 ---
 
 # Security Audit
@@ -135,6 +135,33 @@ AI-powered features introduce attack surfaces that traditional security checklis
 - **MCP server trust:** If the app uses MCP servers, are they consuming external or user-controlled data? An attacker-controlled MCP response could inject instructions into the agent's tool calls.
 - **AI output rendered unsanitised:** Is AI-generated content rendered directly as HTML? LLM output should be treated as untrusted — sanitise before rendering.
 - **Model API key exposure:** Is the AI API key scoped appropriately? A leaked key isn't just a cost risk — it can be used to exfiltrate data from your system prompt.
+
+## 17. Mobile Security (if the app has a mobile client — skip if web-only)
+
+Mobile apps have a different attack surface from web apps. Check the platform(s) in use.
+
+**All mobile (React Native, iOS, Android):**
+- **Secure storage:** Are auth tokens, API keys, or sensitive user data stored in `AsyncStorage` or equivalent unencrypted storage? These are readable without root on some devices. Use Keychain (iOS) or Keystore (Android) via a library like `react-native-keychain` or `expo-secure-store`.
+- **Sensitive data in logs:** Are any tokens, PII, or API responses logged via `console.log` or equivalent? On Android, `logcat` output is accessible to other apps in debug builds. Strip all sensitive logging before release.
+- **Source maps in release builds:** Are JavaScript source maps or debug symbols included in the production build? They expose your full source code to anyone who unpacks the binary.
+- **Biometric auth:** If biometric auth is used, is it enforced server-side (the server validates a biometric-backed token) or just cosmetic (client-side gate that can be bypassed)?
+- **Certificate pinning:** For high-sensitivity apps (finance, health), is certificate pinning in place to prevent MITM attacks on rooted/jailbroken devices?
+
+**iOS-specific:**
+- Are there `NSAllowsArbitraryLoads` or `NSExceptionDomains` exceptions in `Info.plist`? These disable App Transport Security and allow cleartext HTTP.
+- Is any sensitive data stored in `NSUserDefaults`? It is not encrypted and is included in unencrypted device backups.
+- Are `WKWebView` instances loading remote content? Check that `allowsInlineMediaPlayback` and JavaScript bridge exposure are intentional.
+
+**Android-specific:**
+- Are any `Activity`, `Service`, `BroadcastReceiver`, or `ContentProvider` components exported in `AndroidManifest.xml` without intent filters that justify it? Exported components are accessible to other apps on the device.
+- Is `android:debuggable="true"` present in the release manifest? This allows arbitrary code execution via `adb`.
+- Is `android:allowBackup="true"`? On unencrypted Android backups, app data is accessible via `adb backup`.
+- Is ProGuard/R8 obfuscation enabled for release builds?
+
+**React Native-specific:**
+- Is `__DEV__` mode disabled in production? Dev mode enables the remote debugger, which can expose the JS runtime.
+- Is the Metro bundler accessible in production? It should never be reachable from a production build.
+- Are any native modules exposed to JS that shouldn't be? Review the bridge surface for unintended capabilities.
 
 ---
 
