@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Use when you want a security and production-readiness report on a project — before launch, after adding auth/payments, or when something feels fragile. Covers IDOR, RLS, webhooks, secrets, rate limiting, race conditions, injection, CSRF, CSP headers, cookies, cryptography, log hygiene, supply chain, GraphQL, observability, AI/LLM security, and mobile security (React Native, iOS, Android).
+description: Use when you want a security and production-readiness report on a project — before launch, after adding auth/payments, or when something feels fragile. Covers IDOR, vertical privilege escalation, OAuth security, RLS, webhooks, secrets, exposed .git, rate limiting, race conditions, injection, SSTI, LFI, open redirects, file uploads, CSRF, security headers, cryptography, JWT attacks, log hygiene, supply chain, GraphQL, observability, business logic flaws, AI/LLM security (prompt injection, memory poisoning, retrieval abuse, excessive agency), and mobile security (React Native, iOS, Android).
 ---
 
 # Security Audit
@@ -28,8 +28,11 @@ For every ⚠️ or ❌, name the exact file and line number (or where the fix s
 
 - Every API/route endpoint that returns user data has an ownership check — not just a login check. Example: does `GET /api/orders/:id` verify the order belongs to the logged-in user?
 - Trace the data flow: does user-supplied ID reach the database query without an ownership check?
-- Can a logged-in user access another user's records by changing an ID in the URL or request body?
+- Can a logged-in user access another user's records by changing an ID in the URL or request body? (horizontal privilege escalation / IDOR)
 - Are resource IDs sequential integers (easy to enumerate)? Note: UUIDs alone don't fix this — ownership checks do.
+- **Vertical privilege escalation:** Can a regular user reach admin-only endpoints or elevate their role by manipulating a request parameter, header, or JWT claim? Check every admin/internal route — is the role check server-side, or trusted from client-supplied data?
+- **OAuth security (if using Google/GitHub/social login):** Is the `state` parameter generated, stored, and validated on every OAuth flow? Missing state = OAuth CSRF (attacker can link their account to victim's session). Are OAuth callback URLs validated against an allowlist? Is the scope requested limited to what's actually needed?
+- **Account enumeration:** Do login and password-reset endpoints return different error messages for "user not found" vs "wrong password"? Consistent error messages ("Invalid credentials") prevent attackers from building a list of valid accounts.
 
 ## 2. Supabase Row Level Security (if applicable)
 
@@ -49,11 +52,13 @@ For every ⚠️ or ❌, name the exact file and line number (or where the fix s
 - Are any secrets in frontend/client-side code visible in the browser?
 - Is `.env` in `.gitignore`? Check git history too — removed secrets may still exist in old commits.
 - Are environment variables validated at startup (fast fail if missing)?
+- **Exposed `.git` directory:** Is the `.git` folder blocked from web access on the deployed server? If accessible at `/.git/config`, the entire source code history (including deleted secrets) can be downloaded. Check deployment config, nginx/Apache rules, `.vercelignore`, or equivalent. Bots scan for this continuously.
+- **Cloud storage misconfiguration:** Are any S3 buckets, GCS buckets, or equivalent cloud storage resources publicly accessible when they shouldn't be? Check bucket policies and ACLs — a single misconfigured bucket can expose all user-uploaded files.
 
 ## 5. Cryptography
 
 - Are passwords hashed with a strong algorithm (bcrypt, argon2, scrypt)? Flag MD5, SHA1, or plain SHA256 for passwords as ❌ FAIL.
-- Are JWTs verified with a strong secret (not a weak or default key)?
+- Are JWTs verified with a strong secret (not a weak or default key)? Is the `alg` field validated? The "none" algorithm attack — where an attacker sets `alg: none` to bypass signature verification — is a real exploit in misconfigured JWT libraries.
 - Is sensitive data encrypted at rest where needed (PII, payment data)?
 - Are any custom crypto implementations present? (Flag immediately — use established libraries only.)
 - Is HTTPS enforced in production? Are there any HTTP endpoints or mixed content issues?
@@ -79,6 +84,10 @@ Before flagging, check whether the ORM/framework already parameterises queries o
 - Are user inputs validated and sanitised at the API layer (not just the frontend)?
 - Are there any command injection risks (shell exec, child_process with user input)?
 - SSRF: are there any server-side HTTP requests built from user-supplied URLs without validation?
+- **SSTI (Server-Side Template Injection):** Is user input ever concatenated into a template string processed by a template engine (Jinja2, Handlebars, Twig, Pug, EJS)? If so, an attacker can inject template syntax and potentially achieve remote code execution. Check every place user data reaches a template renderer.
+- **LFI / Path Traversal:** Is user-supplied input ever used to construct a file path for reading or including files? Without sanitisation, `?file=../../etc/passwd` can read arbitrary server files. Look for `fs.readFile`, `include()`, `require()`, or any file operation that takes user input.
+- **Open redirects:** Are there any endpoints that redirect users to a URL from a query parameter (e.g. `?returnTo=`, `?next=`, `?redirect=`)? Without an allowlist, attackers use trusted domains as a launchpad for phishing. Especially common in OAuth callback handlers and post-login redirects.
+- **File upload security:** If users can upload files, is the file type validated server-side (not just by extension or MIME header, which can be spoofed)? Can a user upload an executable file (.php, .sh, .py) that gets served and executed? Are uploaded files stored outside the web root or with execution disabled?
 
 ## 9. CORS, CSRF & Security Headers
 
@@ -88,6 +97,7 @@ Before flagging, check whether the ORM/framework already parameterises queries o
 - **CSRF:** Are state-changing requests (POST/PUT/DELETE) protected against cross-site request forgery? Are cookies using `SameSite=Strict` or `SameSite=Lax`? If using session cookies for auth, are CSRF tokens in use?
 - **Cookie flags:** Are session/auth cookies set with `httpOnly` (not accessible to JS) and `Secure` (HTTPS only)? If JWTs are stored in localStorage instead of httpOnly cookies, flag as ⚠️.
 - **CSP headers:** Is a Content Security Policy header configured? Does it block inline scripts and restrict resource origins?
+- **Security headers completeness:** Are the following headers present on all responses? `X-Frame-Options: DENY` or `SAMEORIGIN` (prevents clickjacking — embedding your app invisibly in an iframe); `X-Content-Type-Options: nosniff` (prevents MIME-type sniffing attacks); `Strict-Transport-Security` (HSTS — forces HTTPS even if user types http://); `Referrer-Policy` (controls what URL is sent in the Referer header to third parties). These are free, one-line additions and missing from the majority of AI-built apps.
 
 ## 10. Production Config & Log Hygiene
 
@@ -95,6 +105,7 @@ Before flagging, check whether the ORM/framework already parameterises queries o
 - Are detailed error messages (stack traces, DB errors) being returned to the client?
 - Are all production environment variables different from development values?
 - **Log hygiene:** Are any logs writing PII (emails, names, addresses), payment data, or secrets? Logs are often less protected than databases — sensitive data in logs is a common overlooked exposure.
+- **Version disclosure via response headers:** Are `Server`, `X-Powered-By`, `X-AspNet-Version`, `X-Generator`, or similar headers returning software names and version numbers? These tell attackers exactly which CVEs to try. They should be suppressed or masked in production config (nginx, Express, Next.js headers config, etc.).
 
 ## 11. Supply Chain & Dependencies
 
@@ -135,6 +146,10 @@ AI-powered features introduce attack surfaces that traditional security checklis
 - **MCP server trust:** If the app uses MCP servers, are they consuming external or user-controlled data? An attacker-controlled MCP response could inject instructions into the agent's tool calls.
 - **AI output rendered unsanitised:** Is AI-generated content rendered directly as HTML? LLM output should be treated as untrusted — sanitise before rendering.
 - **Model API key exposure:** Is the AI API key scoped appropriately? A leaked key isn't just a cost risk — it can be used to exfiltrate data from your system prompt.
+- **Excessive agency:** Does the AI agent have more permissions and tool access than it actually needs? Apply least-privilege — an agent that only needs to read data shouldn't have write or delete capabilities. Every tool exposed to the agent is an attack surface if the agent is manipulated.
+- **Memory poisoning:** If the app uses persistent AI memory (stored conversation history, user context, embeddings), can attacker-controlled inputs corrupt that memory to influence future responses? Check that memory inputs are treated as untrusted data.
+- **Retrieval abuse (RAG):** If the app uses retrieval-augmented generation, can a user craft queries that retrieve documents belonging to other users, or that exfiltrate sensitive context through the retrieval mechanism? Apply the same ownership checks to retrieved documents as to any other user data.
+- **Resource exhaustion via AI:** Can adversarial inputs trigger disproportionately expensive AI operations — long reasoning chains, recursive tool calls, or large context windows — that drain API budget or degrade service? Distinct from rate limiting: this is about input validation at the AI layer.
 
 ## 17. Mobile Security (if the app has a mobile client — skip if web-only)
 
@@ -162,6 +177,22 @@ Mobile apps have a different attack surface from web apps. Check the platform(s)
 - Is `__DEV__` mode disabled in production? Dev mode enables the remote debugger, which can expose the JS runtime.
 - Is the Metro bundler accessible in production? It should never be reachable from a production build.
 - Are any native modules exposed to JS that shouldn't be? Review the bridge surface for unintended capabilities.
+
+## 18. Business Logic Vulnerabilities
+
+Unlike technical vulnerabilities, business logic flaws come from the app not enforcing its own rules. AI agents build happy paths correctly but almost never consider adversarial use of the intended flow. No automated scanner catches these — they require tracing each monetised or gated feature manually.
+
+For each paid feature, plan limit, or multi-step workflow, check:
+
+- **Paywall bypass:** Can a free user reach a paid feature by calling the API endpoint directly, manipulating a subscription status parameter, or replaying a request without going through the payment flow?
+- **Workflow step skipping:** In a multi-step process (onboarding, checkout, verification), can a user jump to step 3 without completing steps 1 and 2? Is the sequence enforced server-side, or does the server trust a client-supplied "current step" value?
+- **Plan limit bypass:** Can usage limits (e.g. "5 exports/month") be reset or bypassed by deleting and re-creating an account, switching plans and back, or sending requests across multiple sessions simultaneously?
+- **Price/value manipulation:** In any transaction where the client sends a price, quantity, or discount value — is that value re-validated server-side against the authoritative source? Never trust client-supplied pricing.
+- **Coupon and referral abuse:** Can the same discount code or referral bonus be applied multiple times by the same user across different accounts, sessions, or email aliases?
+- **Free trial abuse:** Can a user create unlimited free trial accounts? Is trial eligibility tied to email, payment method, device, or IP?
+- **Cancellation and refund flows:** Does cancelling a subscription immediately revoke access, or is there a grace period that can be exploited? Can a user claim a refund while retaining access?
+
+Flag each one as ✅ PASS / ⚠️ NEEDS ATTENTION / ❌ FAIL with the exact endpoint or code path where enforcement should happen.
 
 ---
 
